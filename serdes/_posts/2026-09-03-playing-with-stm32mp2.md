@@ -1,7 +1,7 @@
 ---
 layout: post
 title:  "Playing with the STM32MP2"
-date:   2026-11-04 22:00:00 -0700
+date:   2026-11-06 08:00:00 -0700
 ---
 
 ## Record scratch
@@ -10,19 +10,27 @@ First off, an apology - this post is long overdue. I started writing it back eve
 
 Anyway, here we are. My long time readers will know that I like using STM32s and pairing them with FPGAs, and have got some pretty decent performance doing this, e.g. close to a Gbps of Ethernet bandwidth from the MCU to an FPGA-side RGMII MAC. There's just one problem: the STM32H7 FMC needs a lot of pins - 30+ if you want all the chip selects and address lines. And they're not nicely located all on one side of the package either, that would be too easy. They're all over the place.
 
+Here's an example of what the FMC looks like on the TFBGA240 package for the H750.
+
+[![BGA fanout with FMC pins highlighted showing they're all over the array and not logically laid out](/assets/fmc-fanout.png)](/assets/fmc-fanout.png)
+
+And the TFBGA216 isn't any better, either.
+
+[![BGA fanout with FMC pins highlighted showing they're all over the array and not logically laid out](/assets/fmc-fanout2.png)](/assets/fmc-fanout2.png)
+
 For years, I've dreamed of a better way. My ultimate dream MCU, which doesn't exist because I'm probably the only weirdo who would buy it, would be a 1 GHz Cortex-M7 or M85, probably made on TSMC 28LP, with a megabyte of ReRAM, a megabyte of SRAM, an RGMII MAC, multiple FPGA-style I/O banks with independent VCCIO rails, and an AXI Chip2Chip SERDES block that I could use for directly integrating with FPGA-based peripherals using only two differential pairs.
 
 The STM32H735 paired with an external FPGA over FMC got close, but was annoying to use on a low-cost board (e.g. 4 layer batch fab) because the FMC is almost impossible to route on those constraints. Some other STM32H7 parts like the H75x line are available in an 0.8mm package which is doable (painfully) on batch fab design rules, but these have a lower max CPU speed (480 vs 550 MHz) and this is really just kicking the can down the road a bit rather than fully solving the problem. You're still burning a ton of pins.
 
-A fast M7 with PCIe would almost be what I want (PCIe isn't exactly AXI, but bridging them is totally doable), but nobody makes those either.
+A fast M7 with PCIe would almost be what I want (PCIe isn't exactly AXI, but bridging them is totally doable), but nobody makes those either. You can get Cortex-R's with PCIe, which I seriously considered (and still want to check out) but it would still be a big jump from the familiar STM32 peripheral set. And a lot of these parts either don't have crypto acceleration or security-by-obscurity lock up the docs to the crypto accelerator, which is an absolute dealbreaker for me.
 
 ## Enter the STM32MP2
 
-But then ST came out with the STM32MP2 line. This is a full applications processor SoC with a dual Cortex-A35, some slower auxiliary processors like an M33 and a M0+, a full GPU/NPU, and – most interestingly to me – a 5 Gbps SERDES with PIPE interface that could be configured to operate as either PCIe gen1/2 x1 or USB 3 depending on which internal protocol IP you connect to it (there's a register bit to mux them). It also kept most of the same familiar STM32 peripherals I already had lots of libraries for and experience working with, so the learning curve getting spun up on it would be short.
+But then ST came out with the STM32MP2 line. This is a full applications processor SoC with a dual Cortex-A35, some slower auxiliary processors like an M33 and a M0+, a full GPU/NPU I may play with one day, and – most interestingly to me – a 5 Gbps SERDES with PIPE interface that could be configured to operate as either PCIe gen1/2 x1 or USB 3 depending on which internal protocol IP you connect to it (there's a register bit to mux them). It also kept most of the same familiar STM32 peripherals I already had lots of libraries for and experience working with, so the learning curve getting spun up on it would be short - including the same AES-GCM and TRNG IPs that I already had drivers for, and were reasonably well documented.
 
 It’s quite a beast with far more computing power than I needed, but I did want to have a part in my back pocket I could pull out for future designs that needed more oomph. And the PCIe would potentially allow easy memory mapping of an FPGA from firmware via only two differential pairs.
 
-There’s just one problem: the STM32MP2 was clearly designed to run Linux, and the vendor BSPs included all kinds of u-boot, TrustZon, etc.e stuff that I didn’t care about. I just wanted a big microcontroller that could run a simple RTOS or even a while(1) { doStuff(); } event loop.
+There’s just one problem: the STM32MP2 was clearly designed to run Linux, and the vendor BSPs included all kinds of u-boot, TrustZone, etc. stuff that I didn’t care about. I just wanted a big microcontroller that could run a simple RTOS or even a while(1) { doStuff(); } event loop.
 
 ## How hard could it be?
 
@@ -36,7 +44,7 @@ The goals of the experiment were:
 * Don’t use trustzone, uboot, or any other baggage. Just run a simple event loop in EL3 out of the initial "first stage boot loader" (FSBL) flash image and have that be the entire firmware.
 * Get PCIe working to an FPGA under these constraints
 
-I bought a STM32MP257 development board and started out the same as I would with any other new STM32 part: added a linker script and header to stm32-cpp with the addresses of the peripherals that used the same register interface as other STM32 parts I already had supported in the library. The only difference was that the image base address was in SRAM rather than flash.
+I bought a STM32MP257 development board (STM32MP257F-EV1) and started out the same as I would with any other new STM32 part: added a linker script and header to stm32-cpp with the addresses of the peripherals that used the same register interface as other STM32 parts I already had supported in the library. The only difference was that the image base address was in SRAM rather than flash.
 
 ### M33 bringup
 
@@ -46,15 +54,16 @@ The next milestone was to actually boot the same blinky from flash. It took some
 
 A few things to keep in mind when preparing the FSBL image:
 
-* Place your FSBL code image in RETRAM, specifically at the boot alias at 0x0e08_0000.
-* Your stack and globals must live in RETRAM too, but on the D-side bus alias at 0x3008_0000.
+* Place your FSBL-M code image in RETRAM, specifically within the boot alias at 0x0e08_0000.
+* Your stack and initial globals must live in RETRAM too, but on the D-side bus alias at 0x3008_0000.
 * Your memory map must ensure that the physical memory of these doesn't overlap, i.e. if you have code at 0x0e08_4141 you cannot also have data at 0x3008_4141. The linker script gymnastics to handle .text, .data, and .bss going to different logical addresses but also not colliding with one another are an *adventure* but not too bad once you realize how it works.
+* There are two slots for FSBL-M images, primary at flash offset 0x0000_0000 and fallback at 0x0004_0000
 
 This firmware booted in "M33-TD" mode, in which the boot ROM immediately transfers control to the M33 after loading the FSBL image, and the M33 has full TrustZone privileges. I chose this over "A35-TD" (in which the A35 boots first) mostly because I wanted to do a staged bring-up of the platform and not have my first time working with the SoC also be my first time bringing up a bare metal Cortex-A.
 
 I continued along the same way I would with any other new STM32 platform for a bit, bringing up a serial console, enabling caches, configuring the PLLs and clock tree, dumping a bunch of platform information to the console on boot, etc.
 
-[The code](https://github.com/azonenberg/stm32mp2-baremetal-tests) is all on my GitHub but a quick summary of what you need to do for bare metal bringup in M33-TD is as follows. None of the SoC boot code requires custom assembly, it can all be done in C/C++ except for CPU configuration stuff like enabling/disabling interrupts or the FPU when you're ready to do that.
+[The code](https://github.com/azonenberg/stm32mp2-baremetal-tests) is all on my GitHub but a quick summary of what you need to do for bare metal bringup in M33-TD is as follows. None of the SoC setup code here requires custom assembly, it can all be done in C/C++ except for CPU configuration stuff like enabling/disabling interrupts or the FPU when you're ready to do that.
 
 * Enable the VDDIO monitor for VDDIO1...4. Wait until they report valid, then tell the PWR they're ready. Without this step, most of your IOs won't be available.
 * Optional: Enable writing to backup SRAM (by default it's gated by POR/brownout detection to avoid glitches when the Vcore domain drops out of regulation)
@@ -70,12 +79,20 @@ Then it came time to get the A35 running, which I had to do before playing with 
 
 I had previously avoided working with Cortex-A's because the overhead involved in getting them set up was a lot higher.
 
-First, once you have the A35 image in flash, you need to actually start it.
+First, once you have the A35 image in flash, you need to actually start it. Figuring this out took quite a bit of reading of various third party library code and such, the datasheet didn't make it obvious. The basic steps are:
 
-FIXME HERE
+* Check the DSTATE of the CPU in PWR.CPU1D1SR. It should be in STANDBY.
+* Send a SEV via EXTI1.RPR3 to wake up the CPU
+* Reset the CPU via RCC.C1RSTCSETR
+* Set EXTI1.SWIER3
+* Wait until PWR.CPU1D1SR reports the CPU is in HOLD_BOOT state
+* Release the CPU to boot by setting RCC.CPUBOOTCR to 2
 
-The image itself then is launched in parallel on both cores in the cluster simultaneously in aarch64 mode (although there is a fuse you can blow to boot in aarch32 mode instead if you wanted to for some reason). The first part of this initialization *does* have to be done in assembly because there's a bunch of stuff needed that pokes hardware registers and initializes the stack etc.
+The FSBL-A image in flash (at offset 0x0008_0000 for primary and 0x000c_0000 for fallback) itself then is launched in parallel on both cores in the cluster simultaneously in aarch64 mode (although there is a fuse you can blow to boot in aarch32 mode instead if you wanted to for some reason). The first part of this initialization *does* have to be done in assembly because there's a bunch of stuff needed that pokes hardware registers and initializes the stack etc.
 
+Note also that this image *has* to be in flash: even if you have code executing on the M33 already, there does not appear to be a good way to just have the M33 dump an image into SYSRAM and have the A35 execute it: when the A35 is released to boot the ROM will check strap pins and load the image from the specified location (in my case SPI NOR flash); even though the M33 is already running the A35 is going to re-run the boot ROM.
+
+* The image should be loaded to the boot/secure SYSRAM alias (0x0e00_0000)
 * The image begins with a jump to the reset vector, then a bunch of padding so the exception table is aligned at a 2 kB boundary as required by hardware. There's probably some room to optimize here, right now that space is wasted but it should be possible to fit most of the low level initialization in there too.
 * The exception table is repeated four times for EL0, higher exception levels, and synchronous exceptions from lower levels. You have 128 bytes for each handler in the table itself, they're not vectored like in M. But you can jump to external code if you need more space. I'm not a huge fan of this, I prefer the Cortex-M NVIC. Maybe this saves a branch instruction and reduces interrupt latency slightly? Anyway, for early testing I just set every exception handler to be an infinite loop.
 * Register values are undefined at startup (whatever the boot ROM left them at), so I clear them all to zero before going any further.
@@ -87,21 +104,104 @@ The image itself then is launched in parallel on both cores in the cluster simul
 At this point the lowest levels of the core are set up, but we don't know which core we're on yet. So the next step is to read MPIDR_EL1 and figure out which one we're on, since the subsequent steps vary depending on which core we're on.
 
 If we're on core 0:
+
 * Initialize the stack pointer. Now we have a valid environment to start runing C++ code, with one caveat: we cannot call memcpy yet, because until the MMU is enabled everything is considered "device" memory and the newlib aarch64 memcpy implementation will try to ldp from unaligned addresses which isn't allowed from device memory.
 * Create initial page tables. My mapping has a total of three page tables, one level 1 (512x 1GB pages covering the entire memory map) and then two level 2 (512x 2 MB pages) under it. One of them covers the on chip SRAM and PCIe BAR region, the other covers the peripherals, OCTOSPI, and FMC. In my mapping, everything is set up as cacheable except MMIO ranges and the translation is 1:1 (VA = PA) since I am only using the MMU to control NX and caching attributes (I wish I could get a Cortex-M MPU here). I intentionally left the pages covering the boot ROM region as unmapped since it's mapped at 0x0000_0000 and I want null pointers to segfault, not read random stuff from the ROM.
 * Once page tables are set up, turn on the MMU.
-* Call BSP hooks to do any other power, clock, etc. initialization required before application code starts
+* Call BSP hooks to do any other power, clock, etc. initialization required before application code starts. This includes configuring and starting the main PLL for the A35 itself.
 * Call __libc_init_array to run constructors for global objects
 * Set a flag to tell core 1 that we're done with the system init
 
 If we're on core 1:
+
 * Initialize the stack pointer
 * Spin until core 0 finishes setup
 * Set up the MMU pointing at the same page table as core 0. Page tables are 2 kB each and we have limited on chip RAM... we don't want to burn two page tables worth of memory unless there's a good reason to have different mappings on each core. (This is one of the reasons I like Cortex-M's, the MPU has far less baggage than the A's MMU. But nobody makes M's with PCIe so here we are.)
 
 On either core:
+
 * Invalidate and enable the instruction and data caches
 * Call the CoreMain() function provided by the BSP, passing the core number as the argument, so application code can start running.
+
+## All cores are set up. What now?
+
+You'll notice that I haven't said much about the DDR. That's because I don't plan to use it. It's a Synopsys DDR3L/DDR4/LPDDR4 controller that requires a blob plus annoying PCB layout for all the data lines, uses a bunch of power, and is just all around overkill. The whole point of switching from the STM32H735 to the MP2 was to replace the parallel memory bus with PCIe and using DDR would negate most of those benefits.
+
+Anyway... at this point, you basically have a STM32H7 on steroids:
+
+* 808 kB of SRAM in the MP2 vs the 564 kB of my usual H735.
+* No flash though, so you have to fit code + data in the SRAM (or XIP from external SPI flash which is slow - but you do have 2x 32KB L1$ and a unified 512 kB L2$ so if your firmware fits in *that* it should be pretty fast? I haven't tried yet)
+* Dual A35s at 1.5 GHz instead of an M7 at 500 MHz. So 6x more clock cycles available, but a less performant core IPC wise (the A35 is 1.7 DMIPS/MHz, vs the M7 is 2.14 DMIPS/MHz) thus probably only ~4x faster on a typical workload
+* No ITCM/DTCM so anything that misses in L1$ won't be single cycle. This is another thing I dislike about A's. I use TCMs on the STM32H7 heavily for all of my fast stuff.
+* 400 MHz M33 and 200 MHz M0+ auxiliary cores
+
+The MP2 has the same FMC hard IP as the H735, so if I wanted to be silly I could interface it to the FPGA just like the H7. But then why go through all this trouble to bring up the more complex SoC? We want to do PCIe otherwise there's no point.
+
+## Bringing up the PCIe
+
+The STM32MP257F-EV1 has a mini PCIe slot meant for a wifi card or something, but I found some adapters to convert it to M.2. This allowed me to interface to a random old NVMe SSD for early testing, and to an M.2 FPGA module later on.
+
+The datasheet provides some initial breadcrumbs on configuring things. We need to enable the COMBOPHY and PCIe IPs in the RCC like usual, then poke SYSCFG.COMBOPHYCR1 to specify whether we're using the external reference clock (typically 100 MHz but the PLL can be configured for other multiplier/divide combinations) or using an internally generated clock from the RCC.
+
+Once everything is turned on, it's just a matter of configuring COMBOPHYCR2 to enable PCIe mode, poke COMBOPHYCR3 to calibrate the controlled impedance drivers/terminations, then wait for the other internal housekeeping to complete and the PHY to report everything is ready to go.
+
+Finally, poke SYSCFG.PCIECR to specify the initial bus/device ID and enable the LTSSM so we can actually train the link, toggle PERST to the peripheral, and wait for SYSCFG.PCIESR1 to report successful training. Somewhat shockingly, there's no firmware blob or weird setup flow. It just works and trains the link with only a handful of register pokes.
+
+Or at least, I thought it did. After some issues attempting to enumerate the bus I found it was flapping and retraining constantly.
+
+## PHY level debug
+
+Luckily I have a fast scope and ngscopeclient can decode PCIe and PCIe link training, so I went to work.
+
+[![Solder-in oscilloscope probe measuring from the oscillator output to ground](/assets/tcxo-fail-800.jpg)](/assets/tcxo-fail.jpg)
+
+[![Closeup of differential probes soldered across the mini PCIe connector](/assets/mp2-pcie-probes-800.jpg)](/assets/mp2-pcie-probes.jpg)
+
+Looking at the startup process, everything seemed fine. The link trained up into L0 without any problems, then even passed a few TLPs before dropping into Recovery.RcvrLock, recovering for a bit, then dropping again. After that it stayed up for a while, dropped, and stayed down until the end of the waveform.
+
+[![ngscopeclient overview of link dropping](/assets/mp2-pcie-bug1-800.png)](/assets/mp2-pcie-bug1.png)
+
+[![ngscopeclient overview of link dropping](/assets/mp2-pcie-bug2-800.png)](/assets/mp2-pcie-bug2.png)
+
+But why was it dropping? The first question was which side of the link was initiating the drop. It was pretty clear after zooming in that the STM32 was dropping (transitioning from idles in L0 to sending training sets) the first time, for no obvious reason while the link partner was still sending valid idles. So the problem was at least being detected, if not caused, on the STM32MP2.
+
+[![ngscopeclient overview of link dropping](/assets/mp2-pcie-bug3-800.png)](/assets/mp2-pcie-bug3.png)
+
+I wondered if it might be signal integrity problems. So I fired up a quick eye pattern of both legs of the link. The RX lane (peripheral to STM32) looked fine. A bit overequalized since it was short and I was probing right at the mini-PCIe connector, but wide open with over 200 mV of eye height.
+
+The TX (STM32 to peripheral) eye looked like nothing I had ever seen before. It was clear and wide open *most* of the time, but the entire eye was closed with a pretty uniform 1e-4 BER. I'm used to seeing eyes that are squished horizontally due to jitter, vertically due to noise or reflections, etc but in such a scenario it's usually consistent, the eye won't have clear top and bottom bars or rising/falling edges.
+
+[![Strange looking eye patterns](/assets/mp2-pcie-bug4-800.png)](/assets/mp2-pcie-bug4.png)
+
+The only thing I could think of was something intermittent. Maybe the signal is fine most of the time, the link comes up, then *something* happens - a noise burst, maybe - that blanks it out briefly before it comes back.
+
+So I looked at the second, longer drop in the wame waveform. This one was weirder: the link was fine then all of a sudden out of nowhere, the STM32MP2 started sending absolute nonsense - bit patterns that decoded as invalid scrambler values or sometimes not even well-formed 8b10b symbols at all! Then 40 μs or so later the link partner noticed and went into re-training.
+
+[![Burst of invalid 8b10b characters](/assets/mp2-pcie-bug5-800.png)](/assets/mp2-pcie-bug5.png)
+
+When I zoomed in further looking at just a few symbols on either side of the link drop, the problem immediately jumped out at me. Look at the relative phases of the purple Threshold_5 signal (a simple thresholding of the analog waveform) and the green squarewave below it (a clock recovered from the analog waveform by a DSP PLL).
+
+At left, everything is happy. The recovered clock edges are 90° phased to the data allowing it to be cleanly sampled with plenty of setup and hold margin. But right about the middle of the screen, thigns start going sideways, literally. By the end of the D15.2 symbol the clock edge is only about 58 ps after the data edge (instead of the ideal 200ps setup/hold window for a 400ps UI at 2.5 GT/s). And by the end of the D11.7 the clock and data are on top of each other leaving no setup/hold window at all and the protocol decode starts seeing bit errors.
+
+[![Data and clock losing sync](/assets/mp2-pcie-bug6-800.png)](/assets/mp2-pcie-bug6.png)
+
+The CDR PLL has limited bandwidth, so if it's handed this large a phase shift in <20 UI there's no way it will be able to keep up (although it will try).
+
+Plotting TIE (time interval error, essentially the difference between where the CDR PLL expects a UI boundary to be compared to the actual level crossing in the real waveform) for the RX side shows pretty uniform jitter without any weird artifacts. But the TX side shows TIE jumping all over the place, railing at ± 200 ps (half a UI - the max error possible before the edge is considered to be part of the next UI) and the CDR slewing frantically over 30 MHz above and below the nominal data rate trying and failing to stay synced.
+
+[![Bursts of massive TIE and frequency drift](/assets/mp2-pcie-bug7-800.png)](/assets/mp2-pcie-bug7.png)
+
+Putting all the evidence together, it's pretty clear that the SERDES PLL in the COMBOPHY is losing lock intermittently. Everything is fine for a while then something happens internally within the SERDES and the PLL VCO starts jumping around for a bit. This causes the transmit data to jump around (causing the link partner to fail to receive it, as seen in the scope captures) but it also will likely have similar effects on the receiver - causing the STM32 to misread incoming, well formed data as well.
+
+There's only a handful of registers for configuring the COMBOPHY PLL and everything I was writing to them looked fine according to the datasheet, so I was pretty sure it wasn't a misconfiguration. 
+
+
+
+## Enumeration
+
+After this, things get a lot more tricky because the IP isn't really documented at all, at least publicly (as usual, portions of the datasheet and register map have probably appeared in various corners of the internet). Luckily I was able to find some breadcrumbs in uboot and Linux kernel code that gave me a better idea of how things are set up: the PCIe IP block has a register block on AHB5 with a standard PCIe root complex register set (these registers are mostly documented in the PCIe base spec; there's a bunch of vendor proprietary ones too but we don't need them to get things functional), then the actual PCIe devices are mapped into a 256 MB chunk of physical address space from 0x1000_0000 to 0x1fff_ffff.
+
+I had never worked with PCIe enumeration before so it took a bit of time to piece together the required steps.
 
 
 
