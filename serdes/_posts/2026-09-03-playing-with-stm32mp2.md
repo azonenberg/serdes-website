@@ -193,19 +193,57 @@ Plotting TIE (time interval error, essentially the difference between where the 
 
 Putting all the evidence together, it's pretty clear that the SERDES PLL in the COMBOPHY is losing lock intermittently. Everything is fine for a while then something happens internally within the SERDES and the PLL VCO starts jumping around for a bit. This causes the transmit data to jump around (causing the link partner to fail to receive it, as seen in the scope captures) but it also will likely have similar effects on the receiver - causing the STM32 to misread incoming, well formed data as well.
 
-There's only a handful of registers for configuring the COMBOPHY PLL and everything I was writing to them looked fine according to the datasheet, so I was pretty sure it wasn't a misconfiguration. 
+There's only a handful of registers for configuring the COMBOPHY PLL and everything I was writing to them looked fine according to the datasheet, so I was pretty sure it wasn't a misconfiguration. The dev board was a ST reference design which I assumed had to be fine as well.
 
+So if it's not hardware and it's not software, what is it? There was really only one other thing to look at, the reference clock. I had configured the COMBOPHY to be clocked via the RCC (ck_ker_usb3pciephy, set to 25 MHz) with SYSCFG.COMBOPHYCR1 set to 0xc8 to get the 2500 MHz required VCO frequency (no spread spectrum, multiplier 100).
 
+But the STM32MP257F-EV1 also had a dedicated 100 MHz reference clock available. Poking COMBOPHYCR1 to 0x33 to select the external clock and multiply it by 25 gave me the same 2500 MHz VCO frequency, but without the added jitter of the internal PLL (TSMC PLLTS16FFCLAFRAC2 fractional-N PLL) and RCC clock distribution network, plus perhaps the external crystal not having tight enough tolerances for this use case.
+
+And... it worked perfectly. The link came up, trained happily to 2.5 GT/s gen1 x1 (I figured I'd save gen2 for later), and everything looked fine.
+
+[![Happy PCIe link with open eyes](/assets/mp2-pcie-bug8-800.png)](/assets/mp2-pcie-bug8.png)
 
 ## Enumeration
 
-After this, things get a lot more tricky because the IP isn't really documented at all, at least publicly (as usual, portions of the datasheet and register map have probably appeared in various corners of the internet). Luckily I was able to find some breadcrumbs in uboot and Linux kernel code that gave me a better idea of how things are set up: the PCIe IP block has a register block on AHB5 with a standard PCIe root complex register set (these registers are mostly documented in the PCIe base spec; there's a bunch of vendor proprietary ones too but we don't need them to get things functional), then the actual PCIe devices are mapped into a 256 MB chunk of physical address space from 0x1000_0000 to 0x1fff_ffff.
+After this, things get a lot more tricky because the IP isn't really documented at all, at least publicly (as usual, portions of the datasheet and register map have probably appeared in various corners of the internet). Luckily I was able to find some breadcrumbs in uboot and Linux kernel code that gave me a better idea of how things are set up: the PCIe IP block has a register block on AHB5 with a standard PCIe root complex register set (these registers are mostly documented in the PCIe base spec; there's a bunch of vendor proprietary ones too but we don't need them to get things functional), then the actual PCIe devices are mapped into a 256 MB chunk of physical AXI address space from 0x1000_0000 to 0x1fff_ffff.
 
-I had never worked with PCIe enumeration before so it took a bit of time to piece together the required steps.
+I had never worked with PCIe enumeration before so it took a bit of time to piece together the required steps. The code for this is in stm32-cpp/src/peripheral/PCIE.* and src/cpu1-a35/bsp/hwinit.cpp if you want to poke around in detail but I'll summarize it here.
 
+First, I read a bunch of standard registers like link status, speed, hardware IP version, etc and log them. Not strictly necessary, but helps with troubleshooting.
 
+There's a bunch of basic configuration within the standard PCIE address space that needs to be done next (after writing a magic unlock value to MISC_CONTROL_1 to remove write protection). Pick a bus number for the root complex, specify the memory limit, etc. But now we need to actually talk to the registers in the link partner. How does that work?
 
+It turns out, the PCIe IP has an "internal address translation unit" (iATU) that is essentially a sort of IOMMU. It takes incoming and outgoing TLPs and translates addresses within the AXI block to PCIe BAR or configuration addresses and adds the appropriate TLP type.
 
+So the next step is to set up a chunk of AXI space (I chose 0x1fff_0000 to 1fff_ffff, the last 64 kB of the AXI range) and configure the iATU to map this to configuration accesses to device 01:00.0 (which is the bus and device we're going to assign to the link partner). I didn't plan to implement a full featured stack with PCIe bridges and the like, since I'm intending to only ever be wiring the STM32 directly to an FPGA. So a lot of the configuration could be hard coded.
+
+Then I set up a second range of AXI space (0x1000_0000 to 17ff_ffff, the first 128 MB of the AXI range) and mapped it to PCIe address 0x0000_0000. This is where we're going to put the BAR of the link partner.
+
+We should now have a standard PCIe configuration address block mapped at 0x1fff_0000 that we can walk and print out. I wrote some code to print out a few registers to sanity check and... got back all zeroes.
+
+## Why are we getting zeroes?
+
+Something was clearly broken in the upper levels of the stack. The link was up, I could see DLLPs flowing and the eye was wide open. The iATU was at least configured close to valid, because I wasn't seeing any segfaults like I would if I had a completely bogus memory mapping.
+
+I still had my probes on the PCIe signals (this testing somewhat overlapped with the clock jitter / PLL troubleshooting, but I wanted to tell the story in a more linear order to make it make sense) so the next step was to try to protocol decode some test reads and writes.
+
+What I found waas *very* confusing.
+
+I wrote some test firmware that wrote 0xdeadbeef to the start of the configuration space, and the configuration write TLP came out of the STM32 with a valid address and an all-zero payload.
+
+[![PCIe TLP showing a configuration write of 0x00000000](/assets/risaf-01-800.png)](/assets/risaf-01.png)
+
+I tried writing 0xfeedface to a location in the BAR range. It also came out with the correct address and an all-zero payload.
+
+[![PCIe TLP showing a memory write of 0x00000000](/assets/risaf-02-800.png)](/assets/risaf-02.png)
+
+Even more confusing, I tried *reading*... and the device responded! With a valid read completion TLP, and a decidedly nonzero payload. But my firmware saw the read come back as all zeroes.
+
+[![PCIe TLP showing a read completion returning 0x5c 1c 27 13](/assets/risaf-03-800.png)](/assets/risaf-03.png)
+
+So in summary: every write TLP I send to either configuration or data space has all header fields correct, but the payload is all zeroes. Every read TLP goes out normally, the device responds as it should, but my firmware sees all zeroes.
+
+This points to something inside the STM32, either in the PCIe IP or the AXI fabric, zeroing out the data payload only without changing the address. What would do this???
 
 ## Random incomplete notes
 * RISAF blocks things on pcie, should log when it doesnt work
