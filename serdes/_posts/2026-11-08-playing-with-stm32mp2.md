@@ -1,7 +1,7 @@
 ---
 layout: post
 title:  "Playing with the STM32MP2"
-date:   2026-11-06 08:00:00 -0700
+date:   2026-11-08 07:00:00 -0700
 ---
 
 ## Record scratch
@@ -264,7 +264,7 @@ And everything worked perfectly. My write TLPs had the correct values as seen by
 At this point, there was little doubt in my mind that I was sitting on a silicon errata that was a potential TrustZone bypass. So I poked our disclosure team at work and got the ball rolling to send an advisory out to STMicro's PSIRT (while I found this bug in my off time, I figured it was better to have a company name and lawyers in the disclosure path in case anybody got cranky).
 
 What I had confirmed at this point was:
-  
+
 * An attacker who should be blocked by the RISAF can issue 32-bit read transactions to the PCIe configuration and BAR address spaces. These transactions will be sent as well-formed TLPs just like if the RISAF was open, and trigger any side effects in the peripheral that would be expected, but the attacker will see an all-zero readback instead of the actual value returned by the peripheral.
 * Non 32 bit transactions showed weird behavior that I did not fully investigate, but may be useful in some way to an attacker.
 * An attacker can issue 32-bit write transactions to the PCIe range. Regardless of the requested write data, the TLP will be sent as all zeroes, overwriting whatever MMIO register was targeted.
@@ -278,7 +278,7 @@ After quite some time, they published [an advisory](https://www.st.com/resource/
 A few questions are still open.
 
 First: what real world deployments or use cases, if any, are potentially vulnerable? What combination of PCIe peripherals and TrustZone monitor would either not notice the issue or not react fast enough, and be possible to exploit by read side effects and/or all-zero writes, to gain privileges or escalate in some way?
-  
+
 Second, more interesting: is RISAF5 the only affected instance? The ST advisory and errata talks about RISAF5 but this may just be because RISAF5 is the only one that I have a working PoC for. I don't know if ST tested the others and confirmed they're not vulnerable to the same bug, or if nobody looked.
 
 RISAF1 controls the backup SRAM, RISAF2 the OCTOSPI, and RISAF4 the DDR controller. There does not appear to be a RISAF3 (if it exists, it's not mentioned in the datasheet). Writing a zero value to the right location in backup SRAM, OCTOSPI PSRAM, or external DDR is likely a much easier privilege escalation (perhaps by replacing some bytes of code or data used by the RISAF security violation exception handler itself, if this is in a cold cache line, with 0x00). If anybody is able to PoC a working exploit by this approach, and/or confirm the other RISAFs are vulnerable, I would love to see.
@@ -296,5 +296,11 @@ We can definitely do much better with DMA. The STM32MP2's PCIe IP maxes out at 2
 If I can get close to this, I'll be at ~2x the throughput of PCIe PIO and ~3.8x the throughput of the FMC. Which is pretty decent.
 
 ## Final thoughts
+
+There's still a lot more work to be done. Since shelving the original testing during the disclosure window around the RISAF bug I did preliminary testing of my own home grown bare-bones PCIe stack on an Artix-7 FPGA with the STM32MP2.
+
+I also bought an Efinix Ti375 FPGA dev board and want to try pairing its hard PCIe IP with the STM32MP2 as well. This will hopefully happen in the next few weeks and maybe turn into a blog post of its own once it's a bit more well developed and I've demonstrated e.g. poking APB registers in FPGA-based peripherals from PIO code on the STM32.
+
+Maybe if I have time I'll try to see if I can poke the backup SRAM to 0x00 through the RISAF gate. More to come soon!
 
 Like this post? [Drop me a comment on Mastodon](https://ioc.exchange/@azonenberg/xxx)
