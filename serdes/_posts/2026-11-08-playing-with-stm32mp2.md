@@ -6,7 +6,7 @@ date:   2026-11-08 07:00:00 -0700
 
 ## Record scratch
 
-First off, an apology - this post is long overdue. I started writing it back even before the TCXO post, I think some time in December 2025. But then I ended up accidentally finding a silicon bug with security impacts (now STM32MP2 errata 2.3.33, and stay tuned for a blog from work on the bug in particular) that I had to keep quiet about until ST had a chance to review and put an advisory out, and there wasn't a whole lot I could publish about this project until then. Once that finally came out I got busy on other things.
+First off, an apology - this post is long overdue. I started writing it back even before the TCXO post, I think some time in December 2025. But then I ended up accidentally finding a silicon bug with security impacts (described later on in this post, and stay tuned for a blog from work on the bug in particular) that I had to keep quiet about until ST had a chance to review and put an advisory out, and there wasn't a whole lot I could publish about this project until then. Once that finally came out I got busy on other things.
 
 Anyway, here we are. My long time readers will know that I like using STM32s and pairing them with FPGAs, and have got some pretty decent performance doing this, e.g. close to a Gbps of Ethernet bandwidth from the MCU to an FPGA-side RGMII MAC. There's just one problem: the STM32H7 FMC needs a lot of pins - 30+ if you want all the chip selects and address lines. And they're not nicely located all on one side of the package either, that would be too easy. They're all over the place.
 
@@ -18,7 +18,7 @@ And the TFBGA216 isn't any better, either.
 
 [![BGA fanout with FMC pins highlighted showing they're all over the array and not logically laid out](/assets/fmc-fanout2.png)](/assets/fmc-fanout2.png)
 
-For years, I've dreamed of a better way. My ultimate dream MCU, which doesn't exist because I'm probably the only weirdo who would buy it, would be a 1 GHz Cortex-M7 or M85, probably made on TSMC 28LP, with a megabyte of ReRAM, a megabyte of SRAM, an RGMII MAC, multiple FPGA-style I/O banks with independent VCCIO rails, and an AXI Chip2Chip SERDES block that I could use for directly integrating with FPGA-based peripherals using only two differential pairs.
+For years, I've dreamed of a better way. My ultimate dream MCU, which doesn't exist because I'm probably the only weirdo who would buy it, would be a 1 GHz Cortex-M7 or M85, probably made on TSMC 28LP, with a megabyte of NOR flash or ReRAM, a megabyte of SRAM, an RGMII MAC, multiple FPGA-style I/O banks with independent VCCIO rails, and an AXI Chip2Chip SERDES block that I could use for directly integrating with FPGA-based peripherals using only two differential pairs.
 
 The STM32H735 paired with an external FPGA over FMC got close, but was annoying to use on a low-cost board (e.g. 4 layer batch fab) because the FMC is almost impossible to route on those constraints. Some other STM32H7 parts like the H75x line are available in an 0.8mm package which is doable (painfully) on batch fab design rules, but these have a lower max CPU speed (480 vs 550 MHz) and this is really just kicking the can down the road a bit rather than fully solving the problem. You're still burning a ton of pins.
 
@@ -153,8 +153,6 @@ Or at least, I thought it did. After some issues attempting to enumerate the bus
 
 Luckily I have a fast scope and ngscopeclient can decode PCIe and PCIe link training, so I went to work.
 
-[![Solder-in oscilloscope probe measuring from the oscillator output to ground](/assets/tcxo-fail-800.jpg)](/assets/tcxo-fail.jpg)
-
 [![Closeup of differential probes soldered across the mini PCIe connector](/assets/mp2-pcie-probes-800.jpg)](/assets/mp2-pcie-probes.jpg)
 
 Looking at the startup process, everything seemed fine. The link trained up into L0 without any problems, then even passed a few TLPs before dropping into Recovery.RcvrLock, recovering for a bit, then dropping again. After that it stayed up for a while, dropped, and stayed down until the end of the waveform.
@@ -175,17 +173,17 @@ The TX (STM32 to peripheral) eye looked like nothing I had ever seen before. It 
 
 The only thing I could think of was something intermittent. Maybe the signal is fine most of the time, the link comes up, then *something* happens - a noise burst, maybe - that blanks it out briefly before it comes back.
 
-So I looked at the second, longer drop in the wame waveform. This one was weirder: the link was fine then all of a sudden out of nowhere, the STM32MP2 started sending absolute nonsense - bit patterns that decoded as invalid scrambler values or sometimes not even well-formed 8b10b symbols at all! Then 40 μs or so later the link partner noticed and went into re-training.
+So I looked at the second, longer drop in the same waveform. This one was weirder: the link was fine then all of a sudden out of nowhere, the STM32MP2 started sending absolute nonsense - bit patterns that decoded as invalid scrambler values or sometimes not even well-formed 8b10b symbols at all! Then 40 μs or so later the link partner noticed and went into re-training.
 
 [![Burst of invalid 8b10b characters](/assets/mp2-pcie-bug5-800.png)](/assets/mp2-pcie-bug5.png)
 
 When I zoomed in further looking at just a few symbols on either side of the link drop, the problem immediately jumped out at me. Look at the relative phases of the purple Threshold_5 signal (a simple thresholding of the analog waveform) and the green squarewave below it (a clock recovered from the analog waveform by a DSP PLL).
 
-At left, everything is happy. The recovered clock edges are 90° phased to the data allowing it to be cleanly sampled with plenty of setup and hold margin. But right about the middle of the screen, thigns start going sideways, literally. By the end of the D15.2 symbol the clock edge is only about 58 ps after the data edge (instead of the ideal 200ps setup/hold window for a 400ps UI at 2.5 GT/s). And by the end of the D11.7 the clock and data are on top of each other leaving no setup/hold window at all and the protocol decode starts seeing bit errors.
+At left, everything is happy. The recovered clock edges are 90° phased to the data allowing it to be cleanly sampled with plenty of setup and hold margin. But right about the middle of the screen, things start going sideways, literally. By the end of the D15.2 symbol the clock edge is only about 58 ps after the data edge (instead of the ideal 200ps setup/hold window for a 400ps UI at 2.5 GT/s). And by the end of the D11.7 the clock and data are on top of each other leaving no setup/hold window at all and the protocol decode starts seeing bit errors.
 
 [![Data and clock losing sync](/assets/mp2-pcie-bug6-800.png)](/assets/mp2-pcie-bug6.png)
 
-The CDR PLL has limited bandwidth, so if it's handed this large a phase shift in <20 UI there's no way it will be able to keep up (although it will try).
+Both the DSP and real physical CDR PLL have limited bandwidth, so if they're handed this large a phase shift in <20 UI there's no way they will be able to keep up (although they will try).
 
 Plotting TIE (time interval error, essentially the difference between where the CDR PLL expects a UI boundary to be compared to the actual level crossing in the real waveform) for the RX side shows pretty uniform jitter without any weird artifacts. But the TX side shows TIE jumping all over the place, railing at ± 200 ps (half a UI - the max error possible before the edge is considered to be part of the next UI) and the CDR slewing frantically over 30 MHz above and below the nominal data rate trying and failing to stay synced.
 
@@ -303,4 +301,4 @@ I also bought an Efinix Ti375 FPGA dev board and want to try pairing its hard PC
 
 Maybe if I have time I'll try to see if I can poke the backup SRAM to 0x00 through the RISAF gate. More to come soon!
 
-Like this post? [Drop me a comment on Mastodon](https://ioc.exchange/@azonenberg/xxx)
+Like this post? [Drop me a comment on Mastodon](https://ioc.exchange/@azonenberg/117581496482767242)
