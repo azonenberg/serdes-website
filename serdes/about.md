@@ -23,7 +23,7 @@ read some ancient history.
 
 ## Likes
 
-* FPGAs (mostly Xilinx 7 series and UltraScale+ these days)
+* FPGAs (mostly Xilinx 7 series and UltraScale+ these days but starting to use Efinix parts more)
 * Ethernet (every flavor under the sun)
 * Bare metal no-OS embedded development on Cortex-M or RV32
 * Repairable, efficient, maintainable hardware and software
@@ -36,9 +36,10 @@ read some ancient history.
 * JavaScript
 * Throwing a Cortex-A running Linux at a problem when a tiny event loop on a STM32 would suffice
 * Massive black-box vendor IPs and peripheral libraries
-* Zynq
+* Zynq/Versal
 * Python
 * DRM
+* LLMs
 
 ## This is all for fun?
 
@@ -59,5 +60,6 @@ blog post. Most stuff you see on this blog will unfold on my Mastodon first and 
 milestone to talk about. It's also the easiest way to get in touch with me about stuff I'm writing here.
 * azonenberg on libera.chat IRC, I'm active in #scopehal, ##electronics, ##fpga, and others
 * [azonenberg](https://github.com/azonenberg/) on github
+* [azonenberg](https://codeberg.org/azonenberg/) on codeberg
 * I used to be @azonenberg on the bird site but no longer actively use it
 (I log in and out every few months to keep the handle from being given to someone else, but that's it). If you message me there I won't see what you said unless someone tells me.
