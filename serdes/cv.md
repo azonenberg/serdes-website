@@ -36,6 +36,7 @@ Not all presentations were recorded or have public slides on the venue website. 
 
 This list only includes talks at public conferences or large, named internal events. Invited talks for academic / corporate research groups or small corporate events are generally not included.
 
+* "Timing and Bitstream Guided FPGA Microarchitecture RE", __Andrew D. Zonenberg__ and Gregor Haas, HARRIS 2027 (to appear)
 * ["GB/s Real Time Oscilloscope Waveform Processing in Vulkan"](https://vulkan.org/events/vulkanised-2027#program), Vulkanised 2027 (to appear)
 * ["High speed debug with ngscopeclient"](https://www.aanmelder.nl/sipi2026/part_program), Technolution SI/PI Probefest & Seminar 2026 [Slides](https://www.antikernel.net/temp/ngscopeclient-technolution-probefest.pdf)
 * ["Anti-RE Countermeasures in a Real Secure Element"](https://harris2026.mpi-sp.org/speakers/#sub-988VMQ), HARRIS 2026 [Slides](https://harris-frab.mpi-sp.org/media/harris26/question_uploads/harris2026-zonenberg_sM1gyme.pdf)
@@ -68,9 +69,9 @@ This list only includes talks at public conferences or large, named internal eve
 ## Employment
 
 * 2023 - present: Principal Security Consultant, IOActive
-* 2020 - 2023: Associate Principal Security Consultant, IOACtive
+* 2020 - 2023: Associate Principal Security Consultant, IOActive
 * 2015 - 2020: Senior Security Consultant, IOActive
-* 2009 - 2015: Teaching Assistant, Rensselaer Polytechnic INstitute
+* 2009 - 2015: Teaching Assistant, Rensselaer Polytechnic Institute
 * 2010 - 2011: Scientist / Engineer, DrawerSteak Technologies LLC
 * 2006 - 2009: Software Developer, Zonenberg Software
 
