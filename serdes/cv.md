@@ -30,11 +30,11 @@ Most of my work is presented at industry events rather than formal academic venu
 * Cirimelli-Low, Jesharrie, Muhammad Hadir Khan, Samuel Crow, Amogh Lonkar, Bugra Onal, __Andrew D. Zonenberg__, and Matthew R. Guthaus. [Sram design with openram in skywater 130nm](https://ieeexplore.ieee.org/abstract/document/10181379/) In 2023 IEEE International Symposium on Circuits and Systems (ISCAS), pp. 1-5. IEEE, 2023.
 * __Zonenberg, Andrew__, and Bülent Yener. [Antikernel: a decentralized secure hardware-software operating system architecture](https://doi.org/10.1007/978-3-662-53140-2_12) In International Conference on Cryptographic Hardware and Embedded Systems, pp. 237-256. Berlin, Heidelberg: Springer Berlin Heidelberg, 2016.
 
-## Presentations
+## Conference Presentations
 
 Not all presentations were recorded or have public slides on the venue website. If you are interested in more information about a talk without details linked here, please reach out.
 
-This list only includes talks at public conferences or large, named internal events. Invited talks for academic / corporate research groups or small corporate events are generally not included.
+This list only includes talks at public conferences or large, named internal events.
 
 * "Timing and Bitstream Guided FPGA Microarchitecture RE", __Andrew D. Zonenberg__ and Gregor Haas, HARRIS 2027 (to appear)
 * ["GB/s Real Time Oscilloscope Waveform Processing in Vulkan"](https://vulkan.org/events/vulkanised-2027#program), Vulkanised 2027 (to appear)
@@ -55,6 +55,10 @@ This list only includes talks at public conferences or large, named internal eve
 * "From Silicon To Compiler: Reverse-Engineering the CoolRunner-II Bitstream Format", REcon 2015. [Presentation video](https://www.youtube.com/watch?v=19MhPNU4-tI) [Slides](https://recon.cx/2015/slides/recon2015-18-andrew-zonenberg-From-Silicon-to-Compiler.pdf)
 
 ## Teaching
+
+### Guest Lecture
+
+* "Introduction to PCB RE", Einführung ins Hardware Reverse Engineering (Introduction to Hardware Reverse Engineering), Ruhr-University Bochum and Max Planck Institute for Security &amp; Privacy [Slides](https://www.antikernel.net/temp/rub-hwre-2026-dec.pdf)
 
 ### Primary Instructor
 
