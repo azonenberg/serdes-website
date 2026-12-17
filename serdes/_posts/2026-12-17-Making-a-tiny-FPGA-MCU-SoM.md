@@ -1,7 +1,7 @@
 ---
 layout: post
 title:  "Making a tiny FPGA + MCU SoM"
-date:   2026-12-17 15:30:00 -0700
+date:   2026-12-17 15:30:00 -0800
 ---
 
 ## How far can I take hand assembly?
@@ -43,6 +43,8 @@ Up until recently, I had mostly been an AMD/Xilinx FPGA shop. But two of Xilinx'
 
 Looking around the landscape of alternative FPGA vendors, Efinix caught my attention as a promising candidate. The Trion family had comparable capacity to e.g. Spartan-7 but was significantly less power hungry at the cost of a bit of performance (SMIC 40LL vs TSMC 28HPL), while the Titanium family looked like it could be competitive with UltraScale+ (made on the same TSMC 16FF node with 16G SERDES currently shipping and 25G on the roadmap). Topaz was an in-between family that I looked at briefly but didn't seem to be a direct fit for any of my near term needs.
 
+And the software is free and perpetually licensed. You only get one year of updates on your account and have to renew periodically, but that only locks out future downloads as far as I can tell (maybe it's so they can get a count of active developers or something? no idea). They can potentially rugpull and start charging for future versions but it won't deactivate old licenses, which in today's world of SaaS and proprietary software is realistically the best you can expect until/unless a reverse engineered F/OSS toolchain for them comes out.
+
 The larger Titanium parts have CPUs (hard VexRiscV) but it's not a Zynq/Versal style CPU-centric boot flow, it's closer to the old Virtexes that had a PowerPC hard macro: the CPU is there as a peripheral to the FPGA, you can use it or not as you see fit. It doesn't have a whole SoC subsystem stealing a large fraction of your IOs, it doesn't own the boot process, and it doesn't even seem that it can reconfigure the FPGA. Much closer to my preferred flow of "FPGA that offloads complex state machines to a CPU" than "CPU with FPGA as a peripheral".
 
 So I picked up dev kits for the Trion T20 and the Titanium Ti375 and began tinkering with them. Early results were promising. There were definitely a bunch of rough edges on the software, but that will hopefully improve over time (and the open source community is working on their own flow for them). The silicon seemed simple (LUT4 vs fracturable LUT6, no LUTRAM, etc) but capable. The periphery-netlist approach is a bit weird and I'm not thrilled at that side of the architecture. The clock tree is less flexible than Xilinx's, e.g. PLL inputs are dedicated pins that cannot feed the clock tree directly.
@@ -67,7 +69,7 @@ Each of the power rails was controlled by an enable line on the STM32 but there'
 
 The FPGA boots in SPI active mode from a Macronix MX25U3232F SPI flash in x1 or potentially x2 mode; I didn't hook up the IOs to run in quad mode since I wanted to make efficient use of the limited GPIO resources and the bitstream for the T20 is small enough that I felt quad mode would be unnecessary. The lack of quad mode pinning actually came in handy down the road, as it turned out.
 
-Nobody seemed to make 3.3V SPI flashes in WLCSP; while very small DFNs were available the rules of the game I had set for myself called for using exclusively WLCSP so I had to use a 1.8V flash. This meant I had to run the FPGA's JTAG interface as well as the CRESET and CDONE lines at 1.8V. JTAG was easy to keep at 1.8V; CRESET was driven by an open-drain output of the STM32 pulled externally to 1.8V by a resistor while CDONE was shifted from 1.8 to 3.3V by a 74LVC1T45 level shifter.
+Nobody seemed to make 3.3V SPI flashes in WLCSP; while very small DFNs were available the rules of the game I had set for myself called for using exclusively WLCSP so I had to use a 1.8V flash. This meant I had to run the FPGA's JTAG interface as well as the CRESET and CDONE lines at 1.8V. JTAG was easy to keep at 1.8V since there's a dedicated VCCIO pin on the JTAG connector; CRESET was driven by an open-drain output of the STM32 pulled externally to 1.8V by a resistor while CDONE was shifted from 1.8 to 3.3V by a 74LVC1T45 level shifter.
 
 The T20 has a MIPI CSI interface on it that I had no interest in using, so I left it unconnected since it would have been annoying to fan out. DSI or raw D-PHY for a display I might have used, but cameras aren't something I normally find my projects using and the MIPI goes to a hard CSI IP that can't be used for any other protocol.
 
@@ -114,7 +116,7 @@ Layer 4 is just the back side mounting lands, so nothing exciting there.
 
 The board was made at JLC on their HDI process with 0.8mm overall thickness, using generic Tg170 dielectric and no specific stackup specifications (everything on the board is relatively low slew rate and the trace lengths from WLCSP bump to bottom side land are about 6 mm at most, so they should be electrically short). Vias were all filled and plated, including both buried vias in the L2-L3 core and blind microvias from L1-L2 and L3-L4.
 
-The first challenge was figuring out how to handle the board to paste and assemble it. Normally a board this size would be on a large panel with rails and many other boards, but I was concerned about stressed from depanelizing with components this close to the margin (I don't have a fancy fiber laser or something to do low-force depanelization) and didn't want to waste dozens of boards to populate one of them.
+The first challenge was figuring out how to handle the board to paste and assemble it. Normally a board this size would be on a large panel with rails and many other boards, but I was concerned about stresses from depanelizing with components this close to the margin (I don't have a fancy fiber laser or something to do low-force depanelization) and didn't want to waste dozens of boards to populate one of them.
 
 I also used type 5 SAC305 solder paste (ChipQuik SMD291SNL10T5) for better performance on the fine pitch BGAs. I think this was necessary to get good printing, but I did run into some issues which I'll talk about in a bit.
 
@@ -127,6 +129,14 @@ After a few other experiments, I ended up using weak double-sided tape to secure
 (Apologies for the quality of some of these photos, I used this project to test out my new "proboscis" macro probe lens and some of the focus/exposure settings weren't perfectly dialed in.)
 
 The actual assembly went pretty smoothly without any major problems - a lot of slow careful tweezering with thorough planning of ordering so I didn't accidentally block my access to a part I needed to install later in the process. It took me about three hours end to end, but that was mostly because every time I picked up a new WLCSP I had to stop and take a high-resolution microscope scan of the RDL and die layout before I put it on the board, because why not :P
+
+And of course I can't tease you about high res photos without sharing them so here's the STM32...
+
+[![STM32L431 RDL / top metal](/assets/stm32l431-rdl.jpg)](/assets/stm32l431-rdl-800.jpg)
+
+... and the T20W80.
+
+[![T20W80 RDL / top metal](/assets/t20w80-rdl.jpg)](/assets/t20w80-rdl-800.jpg)
 
 The one snag I did run into was that the 0201 capacitors varied dramatically in size: the 4.7 uF "0201" capacitors (Murata GRM035R60E475ME01D) I used on some of the low voltage core rails were really more like 0202. Murata's datasheet specifies the nominal size for 0201s as 600 x 300 μm with a tolerance of +/- 90 μm on both dimensions, but I measured the actual components as 595 x 472 μm - nearly square and 82 μm outside the datasheet maximum size. By comparison, the 1 μF 0201s I used for general decoupling measured 598 x 333 μm, very close to nominal.
 
@@ -160,7 +170,7 @@ And I wasn't kidding about it fitting on a thumb nail.
 
 Unfortunately, looking at a lower angle it didn't seem so pretty. There was visible "graping" (solder particles still visible as individual spheres, like a bunch of grapes) in several of the joints, rather than full coalescence. This can happen when reflowing fine mesh solder paste in air due to oxidation and flux-induced surface corrosion of the solder particles since they have a high surface to volume ratio. In the future, I might run some tests with nitrogen purging the oven to see if that improves performance at all.
 
-[![Low angle view of solder balls](/assets/ball-inspection.jpg)](/assets/ball-inspection-800.jpg)
+[![Low angle view of solder balls](/assets/ball-inspection1.jpg)](/assets/ball-inspection1-800.jpg)
 
 [![Low angle view of solder balls](/assets/ball-inspection2.jpg)](/assets/ball-inspection2-800.jpg)
 
@@ -198,4 +208,4 @@ It seems like the larger (newer)? Trion devices as well as Titanium don't have t
 
 Who knows if I'll actually use this module for anything real... it's limited on IO, the FPGA-MCU interface is pretty low bandwidth, and it's quite a bit of work to actually stuff more of them. But it gave me the opportunity to learn more about designing boards for Efinix parts and flex my tiny-PCB-assembly muscles which was a lot of fun.
 
-Like this post? [Drop me a comment on Mastodon](https://ioc.exchange/@azonenberg/xx)
+Like this post? [Drop me a comment on Mastodon](https://ioc.exchange/@azonenberg/117804342818961439)
